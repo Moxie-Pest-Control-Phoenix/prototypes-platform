@@ -24,10 +24,18 @@ export function html(strings, ...values) {
   return new Safe(out);
 }
 
-const DAY = { timeZone: 'America/Phoenix', month: 'short', day: 'numeric', year: 'numeric' };
+const WHEN = { timeZone: 'America/Phoenix', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' };
 
-/** A date as people read it, in Phoenix. */
-export const dateLabel = (t) => (t ? new Date(t).toLocaleDateString('en-US', DAY) : '');
+/** When something happened, as people read it, in Phoenix: "Dec 4, 2026, 3:05 PM". */
+export const dateLabel = (t) => (t ? new Date(t).toLocaleString('en-US', WHEN) : '');
+
+/** How long, in words: "under a minute", "1 min", "1 hr 5 min". */
+export function duration(seconds) {
+  const m = Math.floor(Number(seconds) / 60);
+  if (!(m >= 1)) return 'under a minute';
+  if (m < 60) return `${m} min`;
+  return `${Math.floor(m / 60)} hr${m % 60 ? ` ${m % 60} min` : ''}`;
+}
 
 /** "1 note", "2 notes". */
 export const count = (n, word) => `${n} ${word}${Number(n) === 1 ? '' : 's'}`;
@@ -44,9 +52,8 @@ function header({ person, token, section }) {
   const link = (href, label, key) => html`<a href="${href}"${section === key ? raw(' aria-current="page"') : ''}>${label}</a>`;
   return html`<header class="bar">
   <a class="brand" href="/"><img class="mark" src="/logo.svg" alt="" width="24" height="24">Orbit Prototypes</a>
-  ${person && html`<nav class="nav" aria-label="Main">${link('/', 'Features', 'home')}${person.admin && link('/people', 'People', 'people')}${person.admin && link('/settings', 'Settings', 'settings')}</nav>`}
+  ${person && html`<nav class="nav" aria-label="Main">${link('/', 'Features', 'home')}${person.admin && link('/people', 'People', 'people')}${person.views && link('/views', 'Views', 'views')}${person.admin && link('/settings', 'Settings', 'settings')}</nav>`}
   <div class="who">
-    <button class="btn quiet" type="button" data-theme-toggle hidden>Dark</button>
     ${person && html`<span class="name">${person.name || person.email}</span>${buttonForm({ action: '/auth/sign-out', token, label: 'Sign out', cls: 'btn quiet' })}`}
   </div>
 </header>`;

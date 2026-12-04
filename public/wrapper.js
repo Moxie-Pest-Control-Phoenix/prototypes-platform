@@ -135,11 +135,35 @@
     toPage({ type: 'wireframes-pdf', ok: true });
   }
 
+  // The view log: while this page is open and in front, say so every 30 seconds, with the screens
+  // looked at since the last time. Hidden time isn't counted: the site skips a gap longer than 75s.
+  const visit = area.dataset.visit;
+  const looked = new Set();
+  let sent = new Set();
+  function beat(leaving = false) {
+    if (!/^\d+$/.test(visit || '')) return;
+    const screens = [...looked].filter((x) => !sent.has(x));
+    sent = new Set(looked);
+    fetch(`/api/visits/${visit}`, {
+      method: 'POST', credentials: 'same-origin', keepalive: leaving,
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'prototypes' },
+      body: JSON.stringify({ screens }),
+    }).catch(() => {});
+  }
+  setInterval(() => { if (document.visibilityState === 'visible') beat(); }, 30000);
+  document.addEventListener('visibilitychange', () => beat(document.visibilityState === 'hidden'));
+  window.addEventListener('pagehide', () => beat(true));
+  const SEEN = /^(overview|s-[a-z0-9-]{1,118})$/;
+
   window.addEventListener('message', (e) => {
     const f = frame();
     if (!f || e.source !== f.contentWindow) return;
     const m = e.data;
     if (!m || typeof m !== 'object') return;
+    if (m.type === 'wireframes' && typeof m.current === 'string' && SEEN.test(m.current) && !looked.has(m.current)) {
+      looked.add(m.current);
+      if (looked.size === 1) beat();
+    }
     if (m.type === 'wireframes' && !started) {
       started = true;
       refresh().catch(failed);

@@ -7,6 +7,13 @@
 /** Whether a person is an admin, from the fixed list (D12). */
 export const isAdmin = (person, config) => Boolean(person) && config.adminEmails().has(String(person.email).toLowerCase());
 
+/** Whether a person may see the view log: an admin, and one of VIEW_LOG_EMAILS when that is set. */
+export function canSeeViews(person, config) {
+  if (!person?.admin) return false;
+  const only = config.viewLogEmails();
+  return only.size === 0 || only.has(String(person.email).toLowerCase());
+}
+
 /**
  * Whether this person may see this feature, or this document of it.
  *   admin    everything, archived features and admin-only documents included

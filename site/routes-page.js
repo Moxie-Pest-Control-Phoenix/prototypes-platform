@@ -7,6 +7,7 @@
 import { canSee } from './access.js';
 import { HttpError, PAGE_HEADERS, redirect, sendHtml, SITE_HEADERS } from './http.js';
 import { renderMarkdown } from './markdown.js';
+import { withFixes } from './page-fixes.js';
 import { html, layout, raw } from './render.js';
 import { featureHeader, featureOr403, KEY, noteCount } from './routes-feature.js';
 
@@ -102,7 +103,7 @@ ${doc
         const file = await blob.read(found.revision.page_blob);
         if (!file) throw new HttpError(404, 'This revision’s page is missing from storage.');
         res.writeHead(200, { ...PAGE_HEADERS, 'Content-Type': 'text/html; charset=utf-8' });
-        res.end(file.bytes);
+        res.end(withFixes(file.bytes));
       },
     },
     {

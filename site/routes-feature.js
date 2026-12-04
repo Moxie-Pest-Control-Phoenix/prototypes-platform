@@ -10,6 +10,7 @@ import { canSee, loadFeature } from './access.js';
 import { HttpError, redirect, sendHtml } from './http.js';
 import { buttonForm, count, dateLabel, html, layout } from './render.js';
 import { iso } from './sessions.js';
+import { recordVisit } from './routes-views.js';
 
 export const KEY = '([a-z0-9][a-z0-9-]{0,79})';
 
@@ -78,7 +79,7 @@ export const noteCount = async (db, feature) => (await db.query('SELECT count(*)
  * page could reach this site as the person looking at it. wrapper.js comes first, so it's listening
  * before the page's first message.
  */
-const frame = ({ feature, n }) => html`<section class="frame-area live" data-frame data-key="${feature.key}" data-rev="${n}">
+const frame = ({ feature, n, visit }) => html`<section class="frame-area live" data-frame data-key="${feature.key}" data-rev="${n}" data-visit="${visit}">
   <script src="/wrapper.js"></script>
   <iframe sandbox="allow-scripts" src="/f/${feature.key}/r${n}/page" title="${feature.title}, revision ${n}"></iframe>
   <p class="notice bad" data-frame-status role="alert" hidden></p>
@@ -108,8 +109,9 @@ function stageBar({ feature, person, revisions, revision, latest, notes }) {
         <a href="/f/${feature.key}/requirements${suffix}">Requirements</a>
         <a href="/f/${feature.key}/decisions${suffix}">Decisions</a>
         ${person.admin && html`<a href="/f/${feature.key}/shares">Sharing</a>`}
+        ${person.views && html`<a href="/views?feature=${feature.key}">Who has viewed this</a>`}
       </nav>
-      ${revisions.length > 1 && html`<nav class="revisions" aria-label="Revisions">${revisions.map((r) => html`<a class="chip" href="/f/${feature.key}?r=${r.n}"${r.n === n ? html` aria-current="true"` : ''}>Revision ${r.n}${r.n === latest && ' (latest)'}</a>`)}</nav>`}
+      ${revisions.length > 1 && html`<nav class="revisions" aria-label="Revisions">${revisions.map((r) => html`<a class="rev" href="/f/${feature.key}?r=${r.n}"${r.n === n ? html` aria-current="true"` : ''}><b>Revision ${r.n}${r.n === latest && ' (latest)'}</b><small>${dateLabel(r.published_at)}</small></a>`)}</nav>`}
       ${whatsNew(revision)}
     </div>
   </details>
@@ -145,9 +147,10 @@ export default function featureRoutes(ctx) {
           }));
           return;
         }
+        const visit = await recordVisit(db, { featureId: feature.id, personId: person.id, revision: asked, at: now() });
         sendHtml(res, 200, layout({
           title: feature.title, person, token, stage: true,
-          body: html`${stageBar({ feature, person, revisions, revision, latest, notes })}${frame({ feature, n: asked })}`,
+          body: html`${stageBar({ feature, person, revisions, revision, latest, notes })}${frame({ feature, n: asked, visit })}`,
         }));
       },
     },

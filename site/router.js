@@ -31,13 +31,14 @@ import publishRoutes from './routes-publish.js';
 import apiRoutes from './routes-api.js';
 import pageRoutes from './routes-page.js';
 import notesRoutes from './routes-notes.js';
+import viewRoutes from './routes-views.js';
 import { tokenAuth } from './tokens.js';
 
 const WRITES = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 const TYPES = { '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon' };
 
 /** The lists of routes, in the order they are tried. */
-export const ROUTE_LISTS = [authRoutes, homeRoutes, shareRoutes, featureRoutes, pageRoutes, settingsRoutes, publishRoutes, apiRoutes, notesRoutes];
+export const ROUTE_LISTS = [authRoutes, homeRoutes, shareRoutes, featureRoutes, pageRoutes, settingsRoutes, publishRoutes, apiRoutes, notesRoutes, viewRoutes];
 
 export function createSite({ db, config, blob, fetch: fetchFn = globalThis.fetch, now = () => Date.now(), staticDir = null, extraRoutes = [], log = (line) => console.log(JSON.stringify(line)) }) {
   const closers = [];

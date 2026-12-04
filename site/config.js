@@ -4,6 +4,8 @@
 //   GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET   the Internal OAuth client
 //   ALLOWED_DOMAIN                           the Workspace domain: only its accounts may sign in (hd)
 //   ADMIN_EMAILS                             the admins, comma-separated (D12). Read on every request
+//   VIEW_LOG_EMAILS                          optional: the admins who see the view log (Views page),
+//                                            comma-separated. Unset, every admin sees it
 //   SESSION_SECRET                           signs the session cookie and the form tokens
 //   SITE_URL                                 the site's own address; on a preview, VERCEL_URL stands in
 //   DATABASE_URL                             Neon's pooled address
@@ -55,6 +57,8 @@ export function readConfig(env = process.env, overrides = {}) {
     allowedDomain: clean(env.ALLOWED_DOMAIN).toLowerCase(),
     /** The admins, parsed fresh each time: being an admin is computed on every request (D12). */
     adminEmails: () => parseEmails(env.ADMIN_EMAILS),
+    /** Who may see the view log: these admins, or every admin when it's unset. Read on every request. */
+    viewLogEmails: () => parseEmails(env.VIEW_LOG_EMAILS),
     sessionSecret: clean(env.SESSION_SECRET),
     databaseUrl: clean(env.DATABASE_URL),
     ...overrides,

@@ -37,7 +37,7 @@ function page({ answers = [], state = STATE, how } = {}) {
       return { ok: a.status < 400, status: a.status, json: async () => a.body };
     },
     performance: how ? { getEntriesByType: () => [{ type: how }] } : undefined,
-    Object, Promise, Error, JSON, Map, String, console,
+    Object, Promise, Error, JSON, Map, Set, String, console, setInterval: () => 0,
   };
   vm.runInNewContext(CODE, context);
   const settle = () => new Promise((r) => setTimeout(r, 5));

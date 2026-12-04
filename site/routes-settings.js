@@ -2,7 +2,7 @@
 //   GET    /settings                  your publish tokens
 //   POST   /settings/tokens           make one: shown once, on the answer to this post
 //   DELETE /settings/tokens/<id>      revoke one of yours
-//   GET    /people                    who sees every feature, and everyone who has signed in
+//   GET    /people                    everyone: what they can see, when they signed in, what they last opened
 //   POST   /people                    add someone by email: they see every feature (viewers table)
 //   DELETE /people                    remove them (email in the form)
 //   POST   /people/<id>/revoke        ends all that person's sessions
@@ -12,7 +12,7 @@
 
 import { randomToken, sha256 } from './google.js';
 import { HttpError, redirect, sendHtml } from './http.js';
-import { buttonForm, dateLabel, formField, html, layout } from './render.js';
+import { buttonForm, count, dateLabel, formField, html, layout } from './render.js';
 import { iso } from './sessions.js';
 import { emailProblem } from './routes-shares.js';
 
@@ -46,43 +46,69 @@ ${rows.length
     }));
   }
 
+  /**
+   * Everyone in one table: who signed in and who was only added by email, what they can see, when
+   * they signed in, and (for those who see the view log) what they last opened.
+   */
   async function people({ res, person, token }, { problem = null, email = '' } = {}) {
-    const { rows: viewers } = await db.query(
-      `SELECT v.email, v.added_at, p.name FROM viewers v LEFT JOIN people p ON p.email = v.email
-        WHERE v.removed_at IS NULL ORDER BY v.added_at`,
-    );
+    const t = iso(now());
     const { rows } = await db.query(
-      `SELECT p.id, p.name, p.email, p.last_sign_in_at,
-          (SELECT count(*)::int FROM sessions s WHERE s.person_id = p.id AND s.revoked_at IS NULL AND s.expires_at > $1) AS live
-         FROM people p ORDER BY p.name, p.email`,
-      [iso(now())],
+      `WITH everyone AS (SELECT email FROM people UNION SELECT email FROM viewers WHERE removed_at IS NULL)
+       SELECT e.email, p.id, p.name, p.created_at, p.last_sign_in_at,
+          v.added_at AS every_since,
+          (SELECT count(*)::int FROM shares s JOIN features f ON f.id = s.feature_id
+            WHERE s.email = e.email AND s.removed_at IS NULL AND f.archived_at IS NULL) AS shared,
+          (SELECT count(*)::int FROM access_requests a WHERE a.person_id = p.id AND a.resolved_at IS NULL) AS asked,
+          (SELECT count(*)::int FROM sessions x WHERE x.person_id = p.id AND x.revoked_at IS NULL AND x.expires_at > $1) AS live,
+          lv.started_at AS viewed_at, lv.title AS viewed_title, lv.key AS viewed_key
+         FROM everyone e
+         LEFT JOIN people p ON p.email = e.email
+         LEFT JOIN viewers v ON v.email = e.email AND v.removed_at IS NULL
+         LEFT JOIN LATERAL (SELECT vi.started_at, f.title, f.key FROM visits vi JOIN features f ON f.id = vi.feature_id
+                             WHERE vi.person_id = p.id ORDER BY vi.started_at DESC LIMIT 1) lv ON true
+        ORDER BY p.last_sign_in_at DESC NULLS LAST, coalesce(p.name, e.email)`,
+      [t],
     );
-    const seesAll = new Set(viewers.map((v) => v.email));
+    const admins = config.adminEmails();
+    const access = (r) => {
+      if (admins.has(r.email)) return html`<span class="tag">Admin</span><small>Sees everything</small>`;
+      if (r.every_since) return html`<span class="tag">Every feature</span><small>Since ${dateLabel(r.every_since)}</small>`;
+      if (r.shared) return html`<span class="tag">${count(r.shared, 'feature')}</span><small>Shared one by one</small>`;
+      return html`<span class="tag quiet">No access</span>${r.asked > 0 && html`<small>Asked for access</small>`}`;
+    };
+    const signedIn = (r) => (r.last_sign_in_at
+      ? html`${dateLabel(r.last_sign_in_at)}<small>First ${dateLabel(r.created_at)}</small>`
+      : html`<span class="muted">Hasn’t signed in yet</span>`);
+    const viewed = (r) => (r.viewed_at
+      ? html`<a href="/views?person=${r.id}">${r.viewed_title}</a><small>${dateLabel(r.viewed_at)}</small>`
+      : html`<span class="muted">Nothing yet</span>`);
     sendHtml(res, problem ? 400 : 200, layout({
       title: 'People', person, token, section: 'people',
-      body: html`<h1>People</h1>
-<section class="block"><h2>See every feature</h2>
-<p class="muted">Anyone added here opens any prototype link you send them, with no Request access. They don’t see admin-only documents or archived features. Nobody gets an email, so send them the link yourself.</p>
-<form class="add" method="post" action="/people">${formField(token)}
-  <label for="email">Add a person</label>
-  <div class="field"><input id="email" name="email" type="email" required autocomplete="off" value="${email}" placeholder="name@${config.allowedDomain}"><button class="btn primary" type="submit">Add</button></div>
-  ${problem && html`<p class="notice bad" role="alert">${problem}</p>`}
-</form>
-${viewers.length
-    ? html`<ul class="list">${viewers.map((v) => html`<li class="row">
-  <span class="grow"><strong>${v.name || v.email}</strong><small>${v.name ? `${v.email} · ` : ''}Added ${dateLabel(v.added_at)}</small></span>
-  ${buttonForm({ action: '/people', token, label: 'Remove', method: 'DELETE', cls: 'btn quiet', fields: { email: v.email } })}
-</li>`)}</ul>`
-    : html`<p class="empty">Nobody added yet. Until you add someone, they see only features shared with them.</p>`}
-</section>
-<section class="block"><h2>Signed in</h2>
-<p class="muted">Everyone who has signed in. Being an admin is a site setting, so it isn’t changed here.</p>
-<ul class="list">${rows.map((p) => html`<li class="row">
-  <span class="grow"><strong>${p.name || p.email}</strong><small>${p.email} · Last signed in ${dateLabel(p.last_sign_in_at)}</small></span>
-  ${config.adminEmails().has(p.email) ? html`<span class="tag">Admin</span>` : seesAll.has(p.email) && html`<span class="tag">Every feature</span>`}
-  ${p.live > 0 ? buttonForm({ action: `/people/${p.id}/revoke`, token, label: 'Sign out everywhere', cls: 'btn quiet' }) : html`<span class="tag">Signed out</span>`}
-</li>`)}</ul>
-</section>`,
+      body: html`<div class="head-row"><h1 class="grow">People</h1>
+<details class="add-person"${problem ? html` open` : ''}>
+  <summary class="btn primary">Add a person</summary>
+  <form class="add pop" method="post" action="/people">${formField(token)}
+    <label for="email">Their email</label>
+    <div class="field"><input id="email" name="email" type="email" required autocomplete="off" value="${email}" placeholder="name@${config.allowedDomain}"><button class="btn primary" type="submit">Add</button></div>
+    <p class="muted">They’ll see every prototype that isn’t archived, but not admin-only documents. Nobody gets an email, so send them the link yourself. To share just one feature, use Sharing on that feature instead.</p>
+    ${problem && html`<p class="notice bad" role="alert">${problem}</p>`}
+  </form>
+</details></div>
+<p class="muted">Everyone who has signed in, and everyone added here who hasn’t yet. Being an admin is a site setting, so it isn’t changed here.</p>
+${rows.length
+    ? html`<table class="table"><thead><tr><th>Person</th><th>Can see</th><th>Last signed in</th>${person.views && html`<th>Last viewed</th>`}<th><span class="sr-only">Actions</span></th></tr></thead><tbody>
+${rows.map((r) => html`<tr>
+  <td><strong>${r.name || r.email}</strong>${r.name && html`<small>${r.email}</small>`}</td>
+  <td>${access(r)}</td>
+  <td class="nowrap">${signedIn(r)}</td>
+  ${person.views && html`<td>${viewed(r)}</td>`}
+  <td class="actions">
+    ${r.every_since && buttonForm({ action: '/people', token, label: 'Remove from every feature', method: 'DELETE', cls: 'btn quiet', fields: { email: r.email } })}
+    ${r.live > 0 && buttonForm({ action: `/people/${r.id}/revoke`, token, label: 'Sign out everywhere', cls: 'btn quiet' })}
+  </td>
+</tr>`)}
+</tbody></table>`
+    : html`<p class="empty">Nobody yet.</p>`}`,
     }));
   }
 

@@ -65,6 +65,8 @@ A Vercel request is capped at 4.5 MB, so that's the real limit on one publish, w
 
 - Every route that returns feature content calls `canSee`. A stranger gets the same page whether or not a feature exists.
 - Being an admin is `ADMIN_EMAILS`, read on every request. There's no role column.
+- The view log (Views page, Last viewed on People, Who has viewed this in More) is for admins, narrowed to `VIEW_LOG_EMAILS` when set. A visit is written when a feature page opens; the open page beats every 30s while in front, so hidden time isn't counted.
+- Pages published before the template's Dec 2026 fixes get them added when served (`site/page-fixes.js`).
 - The site deletes nothing: notes, features, shares and tokens are marked, not removed.
 - No email is sent, and nothing calls Orbit.
 - Status is never shown by colour alone: every state has a word.

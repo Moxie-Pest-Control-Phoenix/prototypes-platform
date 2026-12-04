@@ -11,6 +11,10 @@
 import crypto from 'node:crypto';
 import { cookie, parseCookies } from './http.js';
 import { randomToken, sha256 } from './google.js';
+import { canSeeViews } from './access.js';
+
+/** person.views: whether they may see the view log (the Views page and links to it). */
+const withViews = (person, config) => ({ ...person, views: canSeeViews(person, config) });
 
 export const SESSION_COOKIE = 'pt_session';
 export const SESSION_DAYS = 30;
@@ -63,7 +67,7 @@ export function sessionStore({ db, config, now }) {
       }
       return {
         session: { idHash: row.id_hash },
-        person: { id: Number(row.id), email: row.email, name: row.name, admin: config.adminEmails().has(row.email) },
+        person: withViews({ id: Number(row.id), email: row.email, name: row.name, admin: config.adminEmails().has(row.email) }, config),
       };
     },
 
