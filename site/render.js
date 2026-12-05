@@ -29,6 +29,35 @@ const WHEN = { timeZone: 'America/Phoenix', month: 'short', day: 'numeric', year
 /** When something happened, as people read it, in Phoenix: "Dec 4, 2026, 3:05 PM". */
 export const dateLabel = (t) => (t ? new Date(t).toLocaleString('en-US', WHEN) : '');
 
+const DAY_KEY = { timeZone: 'America/Phoenix', year: 'numeric', month: '2-digit', day: '2-digit' };
+const TIME = { timeZone: 'America/Phoenix', hour: 'numeric', minute: '2-digit' };
+const dayKey = (ms) => new Date(ms).toLocaleDateString('en-CA', DAY_KEY);
+
+/**
+ * When something happened, short, for lists: "Today, 3:05 PM", "Yesterday, 9:10 AM", "Dec 2, 3:05 PM",
+ * and the year only when it isn't this one. Always in Phoenix. now: the site's clock.
+ */
+export function whenShort(t, now = Date.now()) {
+  if (!t) return '';
+  const ms = new Date(t).getTime();
+  const time = new Date(ms).toLocaleTimeString('en-US', TIME);
+  if (dayKey(ms) === dayKey(now)) return `Today, ${time}`;
+  if (dayKey(ms) === dayKey(now - 864e5)) return `Yesterday, ${time}`;
+  const sameYear = dayKey(ms).slice(0, 4) === dayKey(now).slice(0, 4);
+  const day = new Date(ms).toLocaleDateString('en-US', { timeZone: 'America/Phoenix', month: 'short', day: 'numeric', ...(sameYear ? {} : { year: 'numeric' }) });
+  return sameYear ? `${day}, ${time}` : day;
+}
+
+/** A time to show in a list: short, with the full date and time on hover. */
+export const when = (t, now) => (t ? html`<time datetime="${new Date(t).toISOString()}" title="${dateLabel(t)}">${whenShort(t, now)}</time>` : '');
+
+/** Up to two initials for a person's round badge. */
+export function initials(name, email) {
+  const words = String(name || '').trim().split(/\s+/).filter(Boolean);
+  if (words.length) return (words[0][0] + (words.length > 1 ? words[words.length - 1][0] : '')).toUpperCase();
+  return String(email || '?')[0].toUpperCase();
+}
+
 /** How long, in words: "under a minute", "1 min", "1 hr 5 min". */
 export function duration(seconds) {
   const m = Math.floor(Number(seconds) / 60);
@@ -39,6 +68,9 @@ export function duration(seconds) {
 
 /** "1 note", "2 notes". */
 export const count = (n, word) => `${n} ${word}${Number(n) === 1 ? '' : 's'}`;
+
+/** "1 person", "3 people". */
+export const peopleCount = (n) => `${n} ${Number(n) === 1 ? 'person' : 'people'}`;
 
 /** The hidden field every form carries. */
 export const formField = (token) => html`<input type="hidden" name="_token" value="${token}">`;

@@ -235,7 +235,7 @@ test('the home page counts notes and says when the last one was; a deleted one d
   const id = (await json(await send(sam, 'POST', `${api}/notes`, NOTE))).body.created;
   const home = (await ada.page('/')).text;
   assert.match(home, /2 notes/);
-  assert.match(home, /Last Nov 5, 2026/);
+  assert.match(home, /Last <time datetime="[^"]+" title="Nov 5, 2026, [^"]+">Today, /);
   await send(sam, 'DELETE', `${api}/notes/${id}`);
   assert.match((await sam.page('/')).text, /1 note</);
 }));

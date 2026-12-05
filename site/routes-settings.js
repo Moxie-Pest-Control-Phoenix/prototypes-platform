@@ -12,7 +12,7 @@
 
 import { randomToken, sha256 } from './google.js';
 import { HttpError, redirect, sendHtml } from './http.js';
-import { buttonForm, count, dateLabel, formField, html, layout } from './render.js';
+import { buttonForm, count, dateLabel, formField, html, initials, layout, peopleCount, when } from './render.js';
 import { iso } from './sessions.js';
 import { emailProblem } from './routes-shares.js';
 
@@ -47,11 +47,12 @@ ${rows.length
   }
 
   /**
-   * Everyone in one table: who signed in and who was only added by email, what they can see, when
-   * they signed in, and (for those who see the view log) what they last opened.
+   * Everyone, one line each: who they are, what they can see, when they last signed in, and (for
+   * those who see the view log) what they last opened. A summary and filter tabs on top; the rare
+   * actions sit in a menu at the end of the line.
    */
-  async function people({ res, person, token }, { problem = null, email = '' } = {}) {
-    const t = iso(now());
+  async function people({ res, person, token, url }, { problem = null, email = '' } = {}) {
+    const t = now();
     const { rows } = await db.query(
       `WITH everyone AS (SELECT email FROM people UNION SELECT email FROM viewers WHERE removed_at IS NULL)
        SELECT e.email, p.id, p.name, p.created_at, p.last_sign_in_at,
@@ -60,55 +61,64 @@ ${rows.length
             WHERE s.email = e.email AND s.removed_at IS NULL AND f.archived_at IS NULL) AS shared,
           (SELECT count(*)::int FROM access_requests a WHERE a.person_id = p.id AND a.resolved_at IS NULL) AS asked,
           (SELECT count(*)::int FROM sessions x WHERE x.person_id = p.id AND x.revoked_at IS NULL AND x.expires_at > $1) AS live,
-          lv.started_at AS viewed_at, lv.title AS viewed_title, lv.key AS viewed_key
+          lv.started_at AS viewed_at, lv.title AS viewed_title
          FROM everyone e
          LEFT JOIN people p ON p.email = e.email
          LEFT JOIN viewers v ON v.email = e.email AND v.removed_at IS NULL
-         LEFT JOIN LATERAL (SELECT vi.started_at, f.title, f.key FROM visits vi JOIN features f ON f.id = vi.feature_id
+         LEFT JOIN LATERAL (SELECT vi.started_at, f.title FROM visits vi JOIN features f ON f.id = vi.feature_id
                              WHERE vi.person_id = p.id ORDER BY vi.started_at DESC LIMIT 1) lv ON true
-        ORDER BY p.last_sign_in_at DESC NULLS LAST, coalesce(p.name, e.email)`,
-      [t],
+        ORDER BY p.last_sign_in_at DESC NULLS LAST, coalesce(nullif(p.name, ''), e.email)`,
+      [iso(t)],
     );
     const admins = config.adminEmails();
-    const access = (r) => {
-      if (admins.has(r.email)) return html`<span class="tag">Admin</span><small>Sees everything</small>`;
-      if (r.every_since) return html`<span class="tag">Every feature</span><small>Since ${dateLabel(r.every_since)}</small>`;
-      if (r.shared) return html`<span class="tag">${count(r.shared, 'feature')}</span><small>Shared one by one</small>`;
-      return html`<span class="tag quiet">No access</span>${r.asked > 0 && html`<small>Asked for access</small>`}`;
+    const kindOf = (r) => (admins.has(r.email) ? 'admins' : r.every_since ? 'every' : r.shared ? 'shared' : 'none');
+    const TABS = [['all', 'Everyone'], ['every', 'Every feature'], ['shared', 'Some features'], ['admins', 'Admins'], ['none', 'No access'], ['waiting', 'Not signed in yet']];
+    const counts = { all: rows.length, waiting: rows.filter((r) => !r.last_sign_in_at).length };
+    for (const r of rows) counts[kindOf(r)] = (counts[kindOf(r)] ?? 0) + 1;
+    const asked = String(url?.searchParams.get('show') ?? 'all');
+    const show = TABS.some(([k]) => k === asked) ? asked : 'all';
+    const shown = rows.filter((r) => show === 'all' || (show === 'waiting' ? !r.last_sign_in_at : kindOf(r) === show));
+    const week = rows.filter((r) => r.last_sign_in_at && t - new Date(r.last_sign_in_at).getTime() < 7 * 864e5).length;
+
+    const canSeeWords = (r) => ({
+      admins: 'Everything (admin)',
+      every: 'Every feature',
+      shared: `${count(r.shared, 'feature')}`,
+      none: r.asked > 0 ? 'Nothing yet, asked' : 'Nothing yet',
+    })[kindOf(r)];
+    const menu = (r) => {
+      const items = [
+        r.every_since && buttonForm({ action: '/people', token, label: 'Remove from every feature', method: 'DELETE', cls: 'menu-item', fields: { email: r.email } }),
+        r.live > 0 && buttonForm({ action: `/people/${r.id}/revoke`, token, label: 'Sign out everywhere', cls: 'menu-item' }),
+        person.views && r.id && html`<a class="menu-item" href="/views?person=${r.id}">See what they viewed</a>`,
+      ].filter(Boolean);
+      return items.length ? html`<details class="dots"><summary aria-label="More for ${r.name || r.email}">⋯</summary><div class="dots-menu">${items}</div></details>` : '';
     };
-    const signedIn = (r) => (r.last_sign_in_at
-      ? html`${dateLabel(r.last_sign_in_at)}<small>First ${dateLabel(r.created_at)}</small>`
-      : html`<span class="muted">Hasn’t signed in yet</span>`);
-    const viewed = (r) => (r.viewed_at
-      ? html`<a href="/views?person=${r.id}">${r.viewed_title}</a><small>${dateLabel(r.viewed_at)}</small>`
-      : html`<span class="muted">Nothing yet</span>`);
     sendHtml(res, problem ? 400 : 200, layout({
       title: 'People', person, token, section: 'people',
-      body: html`<div class="head-row"><h1 class="grow">People</h1>
+      body: html`<div class="head-row"><div class="grow"><h1>People</h1>
+<p class="muted summary">${peopleCount(rows.length)} · ${week} signed in this week · ${counts.waiting} not signed in yet</p></div>
 <details class="add-person"${problem ? html` open` : ''}>
   <summary class="btn primary">Add a person</summary>
   <form class="add pop" method="post" action="/people">${formField(token)}
     <label for="email">Their email</label>
     <div class="field"><input id="email" name="email" type="email" required autocomplete="off" value="${email}" placeholder="name@${config.allowedDomain}"><button class="btn primary" type="submit">Add</button></div>
-    <p class="muted">They’ll see every prototype that isn’t archived, but not admin-only documents. Nobody gets an email, so send them the link yourself. To share just one feature, use Sharing on that feature instead.</p>
+    <p class="muted">They’ll see every prototype that isn’t archived. Nobody gets an email, so send them the link yourself. To share one feature only, use Sharing on that feature.</p>
     ${problem && html`<p class="notice bad" role="alert">${problem}</p>`}
   </form>
 </details></div>
-<p class="muted">Everyone who has signed in, and everyone added here who hasn’t yet. Being an admin is a site setting, so it isn’t changed here.</p>
-${rows.length
-    ? html`<table class="table"><thead><tr><th>Person</th><th>Can see</th><th>Last signed in</th>${person.views && html`<th>Last viewed</th>`}<th><span class="sr-only">Actions</span></th></tr></thead><tbody>
-${rows.map((r) => html`<tr>
-  <td><strong>${r.name || r.email}</strong>${r.name && html`<small>${r.email}</small>`}</td>
-  <td>${access(r)}</td>
-  <td class="nowrap">${signedIn(r)}</td>
-  ${person.views && html`<td>${viewed(r)}</td>`}
-  <td class="actions">
-    ${r.every_since && buttonForm({ action: '/people', token, label: 'Remove from every feature', method: 'DELETE', cls: 'btn quiet', fields: { email: r.email } })}
-    ${r.live > 0 && buttonForm({ action: `/people/${r.id}/revoke`, token, label: 'Sign out everywhere', cls: 'btn quiet' })}
-  </td>
-</tr>`)}
-</tbody></table>`
-    : html`<p class="empty">Nobody yet.</p>`}`,
+<nav class="pills" aria-label="Show">${TABS.filter(([k]) => k === 'all' || counts[k]).map(([k, label]) => html`<a class="pill" href="${k === 'all' ? '/people' : `/people?show=${k}`}"${k === show ? html` aria-current="true"` : ''}>${label} <span>${counts[k] ?? 0}</span></a>`)}</nav>
+${shown.length
+    ? html`<ul class="plist">${shown.map((r) => html`<li class="prow">
+  <span class="face" aria-hidden="true">${initials(r.name, r.email)}</span>
+  <span class="pwho"><strong>${r.name || r.email}</strong>${r.name ? html`<small>${r.email}</small>` : ''}</span>
+  <span class="pcol"><small>Can see</small><span class="${kindOf(r) === 'none' ? 'muted' : ''}">${canSeeWords(r)}</span></span>
+  <span class="pcol"><small>Signed in</small>${r.last_sign_in_at ? when(r.last_sign_in_at, t) : html`<span class="muted">Not yet</span>`}</span>
+  ${person.views && html`<span class="pcol wide"><small>Last viewed</small>${r.viewed_at ? html`<span class="clip">${r.viewed_title}</span> <span class="muted">· ${when(r.viewed_at, t)}</span>` : html`<span class="muted">Nothing yet</span>`}</span>`}
+  <span class="pend">${menu(r)}</span>
+</li>`)}</ul>`
+    : html`<p class="empty">Nobody here.</p>`}
+<p class="muted foot">Being an admin is a site setting, so it isn’t changed here.</p>`,
     }));
   }
 

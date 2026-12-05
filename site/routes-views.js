@@ -9,7 +9,7 @@
 
 import { canSeeViews } from './access.js';
 import { HttpError, readJson, sendHtml, sendJson } from './http.js';
-import { count, dateLabel, duration, html, layout } from './render.js';
+import { count, duration, html, layout, peopleCount, when } from './render.js';
 import { iso } from './sessions.js';
 
 /** A beat further apart than this means the page was hidden or asleep: that gap isn't counted. */
@@ -62,6 +62,7 @@ export default function viewRoutes(ctx) {
     if (who !== null && !subject) throw new HttpError(404, 'There’s nobody with that id.');
 
     const admins = [...config.adminEmails()];
+    const t = now();
     const { rows: visits } = await db.query(
       `SELECT v.started_at, v.last_seen_at, v.active_seconds, v.screens, v.revision,
               f.key, f.title, p.id AS person_id, p.name, p.email
@@ -86,12 +87,13 @@ export default function viewRoutes(ctx) {
       const s = q.toString();
       return s ? `/views?${s}` : '/views';
     };
+    const recent = visits.filter((v) => t - new Date(v.started_at).getTime() < 7 * 864e5);
     const heading = feature ? `Views of ${feature.title}` : subject ? `Views by ${subject.name || subject.email}` : 'Views';
 
     const body = html`<h1>${heading}</h1>
-<p class="muted">Each time someone opens a prototype: when, for how long they had it in front of them, and what they looked at. Only ${config.viewLogEmails().size ? 'the people named in the site’s settings' : 'admins'} see this page.</p>
+<p class="muted summary">${count(recent.length, 'view')} in the last 7 days by ${peopleCount(new Set(recent.map((v) => v.person_id)).size)} · time is counted only while the prototype is in front of them · only ${config.viewLogEmails().size ? 'you and the others named in the site’s settings' : 'admins'} see this page</p>
 ${(feature || subject) && html`<p class="crumb"><a href="/views${withAdmins ? '?admins=1' : ''}">← All views</a></p>`}
-${reach && html`<section class="block"><h2>Opened by ${reach.opened} of ${reach.total} ${reach.total === 1 ? 'person' : 'people'} who can see it</h2>
+${reach && html`<section class="block"><h2>Opened by ${reach.opened} of ${peopleCount(reach.total)} who can see it</h2>
 ${reach.waiting.length
     ? html`<p class="muted">Not opened yet: ${reach.waiting.map((p, i) => html`${i ? ', ' : ''}${p.id ? html`<a href="/views?person=${p.id}">${p.name || p.email}</a>` : p.email}`)}${'.'}</p>`
     : reach.total ? html`<p class="muted">Everyone who can see it has opened it.</p>` : html`<p class="muted">It isn’t shared with anyone yet.</p>`}
@@ -102,7 +104,7 @@ ${reach.waiting.length
 ${visits.length
     ? html`<table class="table"><thead><tr><th>When</th>${!subject && html`<th>Who</th>`}${!feature && html`<th>Prototype</th>`}<th>Time spent</th><th>Looked at</th></tr></thead><tbody>
 ${visits.map((v) => html`<tr>
-  <td class="nowrap">${dateLabel(v.started_at)}</td>
+  <td class="nowrap">${when(v.started_at, t)}</td>
   ${!subject && html`<td><a href="${`/views?person=${v.person_id}`}">${v.name || v.email}</a>${admins.includes(v.email) && html` <span class="tag">Admin</span>`}</td>`}
   ${!feature && html`<td><a href="${`/views?feature=${v.key}`}">${v.title}</a><small>Revision ${v.revision ?? '?'}</small></td>`}
   <td class="nowrap">${duration(v.active_seconds)}</td>

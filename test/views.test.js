@@ -99,7 +99,7 @@ test('VIEW_LOG_EMAILS narrows the log to those admins', onSite(async (s) => {
   assert.equal((await ada.get('/views')).status, 200);
 }, { env: { VIEW_LOG_EMAILS: ADA } }));
 
-test('People is one table: what each person can see, sign-in date and time, last viewed', onSite(async (s) => {
+test('People: one line each, a summary, tabs with counts, actions in a menu', onSite(async (s) => {
   const { ada, key } = await withFeature(s);
   s.clock.t = Date.parse('2026-12-04T22:05:00Z');
   const sam = await person(s, SAM, 'Sam Shared');
@@ -107,11 +107,33 @@ test('People is one table: what each person can see, sign-in date and time, last
   await sam.page(`/f/${key}`);
   await ada.post('/people', { email: 'new.hire@example.test' });
   const page = (await ada.page('/people')).text;
-  assert.match(page, /Add a person/);
-  assert.match(page, /<th>Can see<\/th><th>Last signed in<\/th><th>Last viewed<\/th>/);
-  assert.match(page, /Sam Shared[\s\S]*1 feature[\s\S]*Dec 4, 2026, 3:05 PM[\s\S]*Freeze header/);
-  assert.match(page, /new\.hire@example\.test[\s\S]*Every feature[\s\S]*Hasn’t signed in yet/);
-  assert.match(page, /Admin/);
+  assert.match(page, /3 people · 1 signed in this week · 1 not signed in yet/);
+  assert.match(page, /Everyone <span>3<\/span>/);
+  assert.match(page, /Sam Shared[\s\S]*1 feature[\s\S]*title="Dec 4, 2026, 3:05 PM">Today, 3:05 PM[\s\S]*Freeze header/);
+  assert.match(page, /new\.hire@example\.test[\s\S]*Every feature[\s\S]*Not yet/);
+  assert.match(page, /Remove from every feature/);
+  const waiting = (await ada.page('/people?show=waiting')).text;
+  assert.match(waiting, /new\.hire@example\.test/);
+  assert.doesNotMatch(waiting, /<strong>Sam Shared<\/strong>/);
+}));
+
+test('Features: search, filters with counts, sort, and New for you', onSite(async (s) => {
+  const { ada, token } = await withFeature(s);
+  await publish(s, token, publishFields({ key: 'orbit-1-apples', title: 'Apples' }));
+  await ada.post('/people', { email: SAM });
+  const sam = await person(s, SAM);
+  let home = (await sam.page('/')).text;
+  assert.match(home, /New for you <span>2<\/span>/);
+  await sam.page('/f/orbit-1-apples');
+  home = (await sam.page('/')).text;
+  assert.match(home, /New for you <span>1<\/span>/);
+  const sorted = (await sam.page('/?sort=name')).text;
+  assert.ok(sorted.indexOf('Apples') < sorted.indexOf('Freeze header'));
+  const found = (await sam.page('/?q=freeze')).text;
+  assert.doesNotMatch(found, /<strong>Apples<\/strong>/);
+  assert.match(found, /<strong>Freeze header<\/strong>/);
+  assert.match((await ada.page('/')).text, /Opened by 1 of 1/);
+  assert.doesNotMatch(home, /Opened by/);
 }));
 
 test('older pages get the panel and Dark fixes when served; pages that have them are sent as they are', onSite(async (s) => {
